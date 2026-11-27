@@ -29,5 +29,4 @@ obj_parser_test :: proc(t: ^testing.T) {
         return
     }
 
-
 }

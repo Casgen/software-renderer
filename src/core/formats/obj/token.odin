@@ -1,7 +1,8 @@
 #+feature dynamic-literals
 package obj
 
-TokenType :: enum {
+TokenType :: enum u8 {
+    None = 0,
     VertexPosition, // v
     VertexNormal, // vn
     VertexTexture, // vt
@@ -19,7 +20,6 @@ TokenType :: enum {
     LeftBracket,
     RightBracket,
     String,
-    
     
     Illegal,
     EOF,

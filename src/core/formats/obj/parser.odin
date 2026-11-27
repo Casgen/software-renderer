@@ -2,6 +2,7 @@ package obj
 
 import "core:fmt"
 import "core:io"
+import "core:simd"
 import "core:strconv"
 import "core:strings"
 
@@ -73,7 +74,7 @@ parse_attribute :: proc(par: ^ObjParser, info: ^ObjInfo) {
         group_name: string
 
         if check_peek_token(par, .String) {
-            group_name = strings.clone(par.curr_token.data)
+            group_name = strings.clone(par.peek_token.data)
             parser_next_token(par)
         } else {
             group_name = fmt.tprintf("Group_%d", len(info.groups))
@@ -308,83 +309,206 @@ parse_vertex_param_space :: proc(par: ^ObjParser, info: ^ObjInfo) {
 
 }
 
-parse_face_elem_index :: proc(par: ^ObjParser) -> (i64, bool) {
-    if !check_curr_token(par, .Number) {
+parse_face_elem_index :: proc(par: ^ObjParser, str: string) -> (i64, bool) {
+    value, ok := strconv.parse_uint(str)
+
+    if !ok || value < 1 {
         create_error(
             par,
-            "Failed to parse a face element value! expected a Number, got %v instead!",
-            par.curr_token.type,
-        )
-        return -1, false
-    }
-
-    value, ok := strconv.parse_uint(par.curr_token.data)
-
-    if !ok {
-        create_error(
-            par,
-            "Failed to parse a face element value! %s is an invalid format!",
+            "Failed to parse a face element value! %s is an invalid format! Has to be 1-based index!",
             par.curr_token.data,
         )
         return -1, false
     }
 
-    return i64(value), true
+    return i64(value - 1), true
 }
 
 // TODO: Aparrently faces can also support quadrilaterals (quads)? Maybe
 // Check it out. Parsing triangles for now.
 @(private)
 parse_face_element :: proc(par: ^ObjParser, info: ^ObjInfo) {
-    parser_next_token(par)
+    ONLY_POSITIONS_PATT :: #simd[16]u8 {
+        u8(TokenType.Number),
+        u8(TokenType.Number),
+        u8(TokenType.Number),
+        u8(TokenType.None),
+        u8(TokenType.None),
+        u8(TokenType.None),
+        u8(TokenType.None),
+        u8(TokenType.None),
+        u8(TokenType.None),
+        u8(TokenType.None),
+        u8(TokenType.None),
+        u8(TokenType.None),
+        u8(TokenType.None),
+        u8(TokenType.None),
+        u8(TokenType.None),
+        u8(TokenType.None),
+    }
+
+    // 1//2  3//4  5//6
+    POSITIONS_AND_NORMALS_PATT :: #simd[16]u8 {
+        u8(TokenType.Number),
+        u8(TokenType.FwdSlash),
+        u8(TokenType.FwdSlash),
+        u8(TokenType.Number),
+        u8(TokenType.Number),
+        u8(TokenType.FwdSlash),
+        u8(TokenType.FwdSlash),
+        u8(TokenType.Number),
+        u8(TokenType.Number),
+        u8(TokenType.FwdSlash),
+        u8(TokenType.FwdSlash),
+        u8(TokenType.Number),
+        u8(TokenType.None),
+        u8(TokenType.None),
+        u8(TokenType.None),
+        u8(TokenType.None),
+    }
+    // 1/2 3/4 5/6 
+    POSITIONS_AND_TEX_COORDS_PATT :: #simd[16]u8 {
+        u8(TokenType.Number),
+        u8(TokenType.FwdSlash),
+        u8(TokenType.Number),
+        u8(TokenType.Number),
+        u8(TokenType.FwdSlash),
+        u8(TokenType.Number),
+        u8(TokenType.Number),
+        u8(TokenType.FwdSlash),
+        u8(TokenType.Number),
+        u8(TokenType.None),
+        u8(TokenType.None),
+        u8(TokenType.None),
+        u8(TokenType.None),
+        u8(TokenType.None),
+        u8(TokenType.None),
+        u8(TokenType.None),
+    }
+
+    ALL_ATTRIBUTES_PATT :: #simd[16]u8 {
+        u8(TokenType.Number),
+        u8(TokenType.FwdSlash),
+        u8(TokenType.Number),
+        u8(TokenType.FwdSlash),
+        u8(TokenType.Number),
+        u8(TokenType.Number),
+        u8(TokenType.FwdSlash),
+        u8(TokenType.Number),
+        u8(TokenType.FwdSlash),
+        u8(TokenType.Number),
+        u8(TokenType.Number),
+        u8(TokenType.FwdSlash),
+        u8(TokenType.Number),
+        u8(TokenType.FwdSlash),
+        u8(TokenType.Number),
+        u8(TokenType.None),
+    }
 
     // WARN: Have to take pointer to the dynamic array, otherwise it will copy!
     faces := &get_last_group(par).model.polygon_faces
     begin_index := len(faces)
     append(faces, -1, -1, -1, -1, -1, -1, -1, -1, -1)
 
-    for i in 0 ..< 3 {
-        faces_slice := faces[begin_index + i * 3:][:3]
-        // First check if there is just a number token. Nothing more is allowed
-        // at the beginning!
-
-        ok: bool
-        faces_slice[0], ok = parse_face_elem_index(par)
-
-        #partial switch par.peek_token.type {
-        case .Number:
-            parser_next_token(par)
-            continue
-        case .FwdSlash:
-            parser_next_token(par)
-            parser_next_token(par)
-        case:
-            create_error(
-                par,
-                "Failed to parse a face element value! expected a Number, got %v instead!",
-                par.curr_token.type,
-            )
-        }
-
-        #partial switch par.curr_token.type {
-        case .Number:
-            faces_slice[1], ok = parse_face_elem_index(par)
-            if check_peek_token(par, .Number) || !ok {
-                continue
-            }
-        case .FwdSlash:
-            parser_next_token(par)
-        case:
-            create_error(
-                par,
-                "Failed to parse a face element value! expected a Number, got %v instead!",
-                par.curr_token.type,
-            )
-        }
-
-        faces_slice[2], ok = parse_face_elem_index(par)
-        parser_next_token(par)
+    is_token_num_or_slash := proc(token: ^Token) -> bool {
+        return token.type == .FwdSlash || token.type == .Number
     }
+
+    // Match a given pattern to the tested array of TokenTypes. If all
+    // Types match the pattern (with the card(...) == 8) then return true
+    is_pattern_eq := proc(pattern: #simd[16]u8, types: #simd[16]u8) -> bool {
+        return card(simd.extract_lsbs(simd.lanes_eq(pattern, types))) == 8
+    }
+
+    // Copying is ok. String is a shallow copy
+    face_el_tokens: #soa[16]Token
+    idx: u32 = 0
+
+    for idx < 15 && is_token_num_or_slash(&par.peek_token) {
+        parser_next_token(par)
+        if !is_token_num_or_slash(&par.curr_token) {
+            create_error(
+                par,
+                "Failed to parse a face element! Face element can contain only 1-based indices or forward slashes. Encountered %v",
+                par.curr_token.type,
+            )
+            return
+        }
+        face_el_tokens[idx] = par.curr_token
+        idx += 1
+    }
+
+    simd_types := simd.from_array(transmute([16]u8)face_el_tokens.type)
+
+    switch {
+    // Here we can safely assume that the tokens are correct and can snatch
+    // the values directly. We don't have to test any other tokens.
+    case is_pattern_eq(ONLY_POSITIONS_PATT, simd_types):
+        for i in 0..<3 {
+            value, ok := parse_face_elem_index(par, face_el_tokens.data[i])
+            if !ok {
+                return
+            }
+            faces[begin_index + i * 3] = value
+        }
+    // Here we can safely assume that the tokens are correct and can snatch
+    // the values directly. We don't have to test any other tokens.
+    case is_pattern_eq(POSITIONS_AND_TEX_COORDS_PATT, simd_types):
+        for i in 0..<3{
+            faces_slice := faces[begin_index + i * 3:3]
+            value, ok := parse_face_elem_index(par, face_el_tokens.data[i * 3])
+            if !ok {
+                return
+            }
+
+            faces_slice[0] = value
+            value, ok = parse_face_elem_index(par, face_el_tokens.data[i * 3 + 2])
+            if !ok {
+                return
+            }
+            faces_slice[1] = value
+        }
+    case is_pattern_eq(POSITIONS_AND_NORMALS_PATT, simd_types):
+        for i in 0..<3{
+            faces_slice := faces[begin_index + i * 3:3]
+            value, ok := parse_face_elem_index(par, face_el_tokens.data[i * 4])
+            if !ok {
+                return
+            }
+
+            faces_slice[0] = value
+            value, ok = parse_face_elem_index(par, face_el_tokens.data[i * 4 + 3])
+            if !ok {
+                return
+            }
+            faces_slice[2] = value
+        }
+    case is_pattern_eq(ALL_ATTRIBUTES_PATT, simd_types):
+        for i in 0..<3{
+            faces_slice := faces[begin_index + i * 3:3]
+            value, ok := parse_face_elem_index(par, face_el_tokens.data[i * 5])
+            if !ok {
+                return
+            }
+
+            faces_slice[0] = value
+            value, ok = parse_face_elem_index(par, face_el_tokens.data[i * 5 + 2])
+            if !ok {
+                return
+            }
+
+            faces_slice[1] = value
+            value, ok = parse_face_elem_index(par, face_el_tokens.data[i * 5 + 4])
+            if !ok {
+                return
+            }
+
+            faces_slice[2] = value
+        }
+    }
+
+
+
 }
 
 parser_parse :: proc(par: ^ObjParser) -> (ObjInfo, bool) {

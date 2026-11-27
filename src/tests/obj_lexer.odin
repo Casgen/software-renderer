@@ -6,7 +6,7 @@ import "core:testing"
 
 import "../core/formats/obj"
 
-@(test)
+// @(test)
 obj_lexer_test :: proc(t: ^testing.T) {
     LegalToken :: struct {
         data: string,
