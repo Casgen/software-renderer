@@ -6,7 +6,7 @@ import "core:testing"
 
 import "../core/formats/obj"
 
-// @(test)
+@(test)
 obj_lexer_test :: proc(t: ^testing.T) {
     LegalToken :: struct {
         data: string,
@@ -46,6 +46,9 @@ obj_lexer_test :: proc(t: ^testing.T) {
         {"3", .Number},
         {"/", .FwdSlash},
         {"4", .Number},
+        {"5", .Number},
+        {"/", .FwdSlash},
+        {"6", .Number},
 
         {"f", .PolygonFaceElement},
 

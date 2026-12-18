@@ -84,16 +84,39 @@ parse_vertex_element :: proc(lexer: ^ObjLexer) -> Token {
     }
 }
 
+@(private, require_results)
+is_plus_or_minus_sign :: proc(char: byte) -> bool {
+    return char == '-' || char == '+'
+}
+
 @(private)
-read_number :: proc(lexer: ^ObjLexer) -> string {
+read_number :: proc(lexer: ^ObjLexer) -> (string, bool) {
     num: [dynamic]byte
 
-    for is_digit(lexer.curr_char) || lexer.curr_char == '.' {
+    if is_plus_or_minus_sign(lexer.curr_char) {
         append(&num, lexer.curr_char)
         lexer_read_char(lexer)
     }
 
-    return string(num[:])
+    dot_found := false
+    // If it happens that the format is incorrect, set this to false but
+    // Parse out the whole number.
+    ok := true
+
+    for is_digit(lexer.curr_char) || lexer.curr_char == '.' {
+        if lexer.curr_char == '.' {
+            if !dot_found {
+                dot_found = true
+            } else {
+                ok = false
+            }
+        }
+
+        append(&num, lexer.curr_char)
+        lexer_read_char(lexer)
+    }
+
+    return string(num[:]), ok
 }
 
 @(private)
@@ -168,10 +191,12 @@ lexer_next_token :: proc(lexer: ^ObjLexer) -> Token {
     case EOF:
         token = create_token(lexer, "", .EOF)
     case:
-        if is_digit(lexer.curr_char) {
-            num := read_number(lexer)
+        if is_digit(lexer.curr_char) ||
+           lexer.curr_char == '-' ||
+           lexer.curr_char == '+' {
+            num, ok := read_number(lexer)
             defer delete(num)
-            token = create_token(lexer, num, .Number)
+            token = create_token(lexer, num, ok ? .Number : .Illegal)
 
             return token
         } else if is_letter(lexer.curr_char) {
